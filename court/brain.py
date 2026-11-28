@@ -16,7 +16,8 @@
 
 Environment: ``GOBBLE_OLLAMA_URL`` (base URL, default ``http://localhost:11434``)
 and ``GOBBLE_OLLAMA_MODEL`` (default ``gemma3:1b``). HTTP timeouts:
-``GOBBLE_OLLAMA_TIMEOUT_S`` and ``GOBBLE_OPENROUTER_TIMEOUT_S`` (default 25s each).
+``GOBBLE_OLLAMA_TIMEOUT_S`` (default 25s) and ``GOBBLE_OPENROUTER_TIMEOUT_S``
+(default 35s, so reasoning models can finish their final answer).
 """
 
 from __future__ import annotations
@@ -59,13 +60,18 @@ OLLAMA_JUDGE_NUM_PREDICT: Final[int] = 420
 # Short prose roles: cap generation so AUTO_CLEAR trials finish faster on CPU.
 OLLAMA_BRIEF_NUM_PREDICT: Final[int] = 140
 OLLAMA_UNCLE_NUM_PREDICT: Final[int] = 80
-OPENROUTER_TIMEOUT_S: Final[float] = 25.0
+OPENROUTER_TIMEOUT_S: Final[float] = 35.0
 OLLAMA_KEEP_ALIVE: Final[str] = "15m"
 # Keeps CPU-only gemma3:1b loaded in RAM and stops runaway generations.
 OLLAMA_OPTIONS: Final[dict[str, Any]] = {"num_predict": 220, "num_ctx": 2048, "temperature": 0.2}
 # Prompt budget for num_ctx=2048: ~4 chars/token leaves room for num_predict.
 OLLAMA_PROMPT_MAX_CHARS: Final[int] = 5600
-OPENROUTER_MAX_TOKENS: Final[int] = 450
+# Floor, not a cap: free reasoning models spend max_tokens on hidden reasoning
+# before writing message.content, so small budgets leave content empty.
+OPENROUTER_MAX_TOKENS: Final[int] = 2048
+# Low effort and excluded from the reply. Never disable reasoning outright:
+# mandatory-reasoning models reject enabled=false / effort="none" with HTTP 400.
+OPENROUTER_REASONING: Final[dict[str, Any]] = {"effort": "low", "exclude": True}
 EXCERPT_MAX_CHARS: Final[int] = 240
 TEXT_MAX_CHARS: Final[int] = 2000
 REBUTTAL_MAX_CHARS: Final[int] = 2000
@@ -337,8 +343,9 @@ async def openrouter_chat(
     payload: dict[str, Any] = {
         "model": OPENROUTER_MODEL,
         "messages": messages,
-        "max_tokens": min(max_tokens, OPENROUTER_MAX_TOKENS),
+        "max_tokens": max(max_tokens, OPENROUTER_MAX_TOKENS),
         "temperature": temperature,
+        "reasoning": dict(OPENROUTER_REASONING),
     }
     if json_mode:
         # Lets the free router pick a model that supports structured output.
@@ -357,14 +364,9 @@ async def openrouter_chat(
     if data.get("error"):
         raise LLMUnavailable(f"openrouter error: {str(data['error'])[:200]}")
     message = data["choices"][0]["message"]
+    # Only the final answer counts. message.reasoning / reasoning_content hold raw
+    # chain-of-thought and must never be rendered as a brief, ruling or remark.
     content = message.get("content")
-    if not isinstance(content, str) or not content.strip():
-        # Some free reasoning models leave content empty and put the answer here.
-        for key in ("reasoning", "reasoning_content"):
-            alt = message.get(key)
-            if isinstance(alt, str) and alt.strip():
-                content = alt
-                break
     if not isinstance(content, str) or not content.strip():
         raise LLMUnavailable("openrouter returned an empty completion")
     return LLMResult(content.strip(), f"openrouter:{data.get('model') or OPENROUTER_MODEL}")
