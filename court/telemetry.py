@@ -52,6 +52,7 @@ BUCKET_LIMITS: dict[str, int] = {
     "openrouter": config.OPENROUTER_DAILY_MAX,
     "apify": config.APIFY_RUNS_MAX,
     "pinecone": config.PINECONE_RERANKS_MAX,
+    "pinecone_rerank": config.PINECONE_RERANKS_MAX,
 }
 
 

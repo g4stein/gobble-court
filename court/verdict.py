@@ -76,6 +76,9 @@ class System1Gate(_Strict):
     passed: bool
     reasons: list[str] = Field(default_factory=list)
     latency_ms: float = Field(default=0.0, ge=0)
+    # Populated by court.system1 (Step 8).
+    risk_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    route: Literal["AUTO_CLEAR", "ESCALATE", "HARD_STOP"] | None = None
 
 
 class PrecedentCite(_Strict):
@@ -90,6 +93,16 @@ class Defendant(_Strict):
     repo: str | None = None
     display_name: str | None = None
     profile_url: str | None = None
+    # Repo metadata populated by court.docket.
+    full_name: str | None = None
+    html_url: str | None = None
+    description: str | None = None
+    language: str | None = None
+    stars: int = Field(default=0, ge=0)
+    archived: bool = False
+    pushed_at: datetime | None = None
+    days_idle: int | None = Field(default=None, ge=0)
+    mugshot_seed: str | None = None
 
 
 class Verdict(_Strict):
