@@ -121,6 +121,7 @@ async def weird_uncle_remark(case: CaseFile, verdict: str, charges: list[Charge]
         fallback=lambda: template_remark(case, verdict, charges, exhibit),
         max_tokens=160,
         temperature=0.9,
+        ollama_num_predict=brain.OLLAMA_UNCLE_NUM_PREDICT,
     )
     text = two_sentences(result.text) or template_remark(case, verdict, charges, exhibit)
     if exhibit.id not in text:

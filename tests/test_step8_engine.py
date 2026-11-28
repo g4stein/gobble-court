@@ -442,6 +442,24 @@ def test_brain_openrouter_over_budget_uses_ollama_with_json_schema(monkeypatch, 
     assert judge_body["stream"] is False
 
 
+def test_ollama_judge_uses_constrained_schema_and_larger_budget(monkeypatch, ollama):
+    monkeypatch.setattr(brain, "gateway_call", FakeOpenRouter(mode="budget"))
+    case = make_case()
+    ruling = run(brain.judge(case, "p", "d", {"tags": [], "engine": "x"}))
+    assert ruling.schema_valid is True
+    body = ollama.chat_bodies[-1]
+    fmt = body["format"]
+    assert set(fmt["required"]) >= {"verdict", "model_reported_confidence", "charges"}
+    assert fmt["properties"]["verdict"]["enum"] == ["PARDON", "ROAST"]
+    charges = fmt["properties"]["charges"]
+    assert charges["minItems"] == 1 and charges["maxItems"] == 3
+    item = charges["items"]["properties"]
+    assert item["id"]["enum"] == list(brain.CHARGE_IDS)
+    assert {"title", "severity", "summary", "exhibit_refs"} <= set(item)
+    assert item["exhibit_refs"]["items"]["enum"] == case.exhibit_ids
+    assert body["options"]["num_predict"] >= 400
+
+
 def test_rubric_drops_exhibits_that_do_not_exist(ollama):
     case = make_case()
     rubric = run(brain.tag_rubric(case))

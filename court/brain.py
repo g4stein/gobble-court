@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Final, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from court import system1, telemetry
 from court.config import ConfigError, get_settings
@@ -53,6 +53,12 @@ OPENROUTER_PATH: Final[str] = "v1/chat/completions"
 DEFAULT_OLLAMA_URL: Final[str] = "http://localhost:11434"
 DEFAULT_OLLAMA_MODEL: Final[str] = "gemma3:1b"
 OLLAMA_TIMEOUT_S: Final[float] = 25.0
+# The judge emits a full JSON verdict; gemma3:1b on CPU needs more tokens and time.
+OLLAMA_JUDGE_TIMEOUT_S: Final[float] = 45.0
+OLLAMA_JUDGE_NUM_PREDICT: Final[int] = 420
+# Short prose roles: cap generation so AUTO_CLEAR trials finish faster on CPU.
+OLLAMA_BRIEF_NUM_PREDICT: Final[int] = 140
+OLLAMA_UNCLE_NUM_PREDICT: Final[int] = 80
 OPENROUTER_TIMEOUT_S: Final[float] = 25.0
 OLLAMA_KEEP_ALIVE: Final[str] = "15m"
 # Keeps CPU-only gemma3:1b loaded in RAM and stops runaway generations.
@@ -203,6 +209,10 @@ def ollama_timeout_s() -> float:
     return _env_timeout("GOBBLE_OLLAMA_TIMEOUT_S", OLLAMA_TIMEOUT_S)
 
 
+def ollama_judge_timeout_s() -> float:
+    return _env_timeout("GOBBLE_OLLAMA_JUDGE_TIMEOUT_S", OLLAMA_JUDGE_TIMEOUT_S)
+
+
 def openrouter_timeout_s() -> float:
     return _env_timeout("GOBBLE_OPENROUTER_TIMEOUT_S", OPENROUTER_TIMEOUT_S)
 
@@ -282,6 +292,7 @@ async def ollama_chat(
     *,
     schema: dict[str, Any] | None = None,
     timeout_s: float | None = None,
+    options: dict[str, Any] | None = None,
 ) -> LLMResult:
     model = ollama_model()
     body: dict[str, Any] = {
@@ -289,7 +300,7 @@ async def ollama_chat(
         "messages": compact_messages(messages),
         "stream": False,
         "keep_alive": OLLAMA_KEEP_ALIVE,
-        "options": dict(OLLAMA_OPTIONS),
+        "options": {**OLLAMA_OPTIONS, **(options or {})},
     }
     if schema is not None:
         body["format"] = schema
@@ -373,8 +384,14 @@ async def chat_chain(
     max_tokens: int = 500,
     temperature: float = 0.7,
     validate: Validator | None = None,
+    ollama_schema: dict[str, Any] | None = None,
+    ollama_options: dict[str, Any] | None = None,
+    ollama_timeout: float | None = None,
 ) -> LLMResult:
-    """OpenRouter (unless ``prefer_local``) then Ollama. Raises ``LLMUnavailable`` if both fail."""
+    """OpenRouter (unless ``prefer_local``) then Ollama. Raises ``LLMUnavailable`` if both fail.
+
+    ``ollama_schema``/``ollama_options``/``ollama_timeout`` override the Ollama request only.
+    """
     errors: list[str] = []
     providers = ["ollama"] if prefer_local else ["openrouter", "ollama"]
     for provider in providers:
@@ -384,7 +401,12 @@ async def chat_chain(
                     messages, json_mode=schema is not None, max_tokens=max_tokens, temperature=temperature
                 )
             else:
-                result = await ollama_chat(messages, schema=schema)
+                result = await ollama_chat(
+                    messages,
+                    schema=ollama_schema if ollama_schema is not None else schema,
+                    timeout_s=ollama_timeout,
+                    options=ollama_options,
+                )
         except _LLM_ERRORS as exc:
             errors.append(f"{provider}: {type(exc).__name__}: {exc}"[:300])
             log.warning("brain: %s unavailable: %s", provider, exc)
@@ -432,6 +454,7 @@ async def generate_text(
     fallback: Callable[[], str],
     max_tokens: int = 450,
     temperature: float = 0.8,
+    ollama_num_predict: int | None = None,
 ) -> LLMResult:
     """Free-text generation with citation checks. Falls back to ``fallback()``; never raises."""
 
@@ -445,6 +468,7 @@ async def generate_text(
             max_tokens=max_tokens,
             temperature=temperature,
             validate=_validate,
+            ollama_options={"num_predict": ollama_num_predict} if ollama_num_predict else None,
         )
     except LLMUnavailable as exc:
         log.warning("brain: no LLM available, using grounded template: %s", exc)
@@ -750,7 +774,13 @@ DEFENSE_SYSTEM = (
 
 async def prosecute(case: CaseFile, rubric: dict[str, Any]) -> LLMResult:
     user = f"{dossier_text(case)}\n\n{_rubric_text(rubric)}\n\nWrite the prosecution brief."
-    return await generate_text(PROSECUTOR_SYSTEM, user, case=case, fallback=lambda: template_prosecution(case))
+    return await generate_text(
+        PROSECUTOR_SYSTEM,
+        user,
+        case=case,
+        fallback=lambda: template_prosecution(case),
+        ollama_num_predict=OLLAMA_BRIEF_NUM_PREDICT,
+    )
 
 
 async def defend(case: CaseFile, prosecution: str) -> LLMResult:
@@ -758,7 +788,13 @@ async def defend(case: CaseFile, prosecution: str) -> LLMResult:
         f"{dossier_text(case)}\n\nPROSECUTION BRIEF:\n{prosecution}{rebuttal_block(case)}\n\n"
         "Write the defense brief."
     )
-    return await generate_text(DEFENSE_SYSTEM, user, case=case, fallback=lambda: template_defense(case))
+    return await generate_text(
+        DEFENSE_SYSTEM,
+        user,
+        case=case,
+        fallback=lambda: template_defense(case),
+        ollama_num_predict=OLLAMA_BRIEF_NUM_PREDICT,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -776,6 +812,14 @@ class JudgeCharge(BaseModel):
     description: str = ""
     severity: Literal["misdemeanor", "felony", "fowl_play"] = "misdemeanor"
     exhibit_refs: list[str] = Field(min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _summary_as_description(cls, data: Any) -> Any:
+        # The constrained Ollama schema names the field ``summary``.
+        if isinstance(data, dict) and not data.get("description") and isinstance(data.get("summary"), str):
+            data = {**data, "description": data["summary"]}
+        return data
 
     @field_validator("id", mode="before")
     @classmethod
@@ -844,6 +888,39 @@ def judge_schema(exhibit_ids: list[str]) -> dict[str, Any]:
             },
         },
         "required": ["verdict", "model_reported_confidence", "ruling", "charges"],
+    }
+
+
+def ollama_judge_schema(exhibit_ids: list[str]) -> dict[str, Any]:
+    """Strict schema for Ollama's ``format``: short, fully constrained, 1-3 charges."""
+    return {
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["PARDON", "ROAST"]},
+            "model_reported_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            "ruling": {"type": "string"},
+            "charges": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string", "enum": list(CHARGE_IDS)},
+                        "title": {"type": "string"},
+                        "severity": {"type": "string", "enum": list(SEVERITIES)},
+                        "summary": {"type": "string"},
+                        "exhibit_refs": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": list(exhibit_ids)},
+                            "minItems": 1,
+                        },
+                    },
+                    "required": ["id", "title", "severity", "summary", "exhibit_refs"],
+                },
+            },
+        },
+        "required": ["verdict", "model_reported_confidence", "charges"],
     }
 
 
@@ -931,11 +1008,21 @@ async def judge(case: CaseFile, prosecution: str, defense: str, rubric: dict[str
         {"role": "user", "content": _judge_prompt(case, prosecution, defense, rubric)},
     ]
     schema = judge_schema(case.exhibit_ids)
+    ollama_schema = ollama_judge_schema(case.exhibit_ids)
     errors: list[str] = []
     attempts = 0
     for attempt in (1, 2):
         try:
-            result = await chat_chain(messages, prefer_local=case.prefer_local, schema=schema, max_tokens=700, temperature=0.2)
+            result = await chat_chain(
+                messages,
+                prefer_local=case.prefer_local,
+                schema=schema,
+                max_tokens=700,
+                temperature=0.2,
+                ollama_schema=ollama_schema,
+                ollama_options={"num_predict": OLLAMA_JUDGE_NUM_PREDICT},
+                ollama_timeout=ollama_judge_timeout_s(),
+            )
         except LLMUnavailable as exc:
             errors.append(f"attempt {attempt}: {exc}"[:500])
             break
