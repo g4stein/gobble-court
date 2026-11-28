@@ -1,7 +1,8 @@
 """Probe one cheap read-only endpoint on each Fly Sprites connector.
 
 Usage:  python scripts/probe_connectors.py
-Exits 1 if any connector fails. Probes do not consume budget buckets.
+Exits 1 if any connector fails. Probes go through ``gateway_call`` (so
+``SPRITES_API_TOKEN`` is honoured for ``sprites_api``) and use no budget bucket.
 """
 
 from __future__ import annotations
@@ -14,10 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import httpx  # noqa: E402
-
-from court import config, telemetry  # noqa: E402
-from court.gateway import build_url  # noqa: E402
+from court import config  # noqa: E402
+from court.gateway import GatewayError, gateway_call  # noqa: E402
 
 PROBE_PATHS: dict[str, str] = {
     "github": "user",
@@ -45,19 +44,17 @@ class ProbeResult:
         return self.status is not None and 200 <= self.status < 300
 
 
-async def probe(client: httpx.AsyncClient, connector: str, path: str) -> ProbeResult:
+async def probe(connector: str, path: str) -> ProbeResult:
+    """GET ``path`` via the gateway. ``gateway_call`` records the telemetry row itself."""
     started = time.perf_counter()
     try:
-        response = await client.get(build_url(connector, path))
-    except (httpx.HTTPError, config.ConfigError) as exc:
+        response = await gateway_call(connector, path, raw_response=True, timeout_s=20.0)
+    except (GatewayError, config.ConfigError) as exc:
         latency = (time.perf_counter() - started) * 1000.0
-        result = ProbeResult(connector, path, None, latency, f"{type(exc).__name__}: {exc}")
-    else:
-        latency = (time.perf_counter() - started) * 1000.0
-        error = None if response.is_success else response.text[:120].replace("\n", " ")
-        result = ProbeResult(connector, path, response.status_code, latency, error)
-    telemetry.log_tool_call(connector, "GET", path, result.status, result.latency_ms, result.ok, result.error)
-    return result
+        return ProbeResult(connector, path, None, latency, f"{type(exc).__name__}: {exc}")
+    latency = (time.perf_counter() - started) * 1000.0
+    error = None if response.is_success else response.text[:120].replace("\n", " ")
+    return ProbeResult(connector, path, response.status_code, latency, error)
 
 
 def print_table(results: list[ProbeResult], use_color: bool) -> None:
@@ -78,8 +75,7 @@ def print_table(results: list[ProbeResult], use_color: bool) -> None:
 async def main() -> int:
     settings = config.get_settings()
     print(f"Config: {settings.source}\n")
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        results = await asyncio.gather(*(probe(client, c, p) for c, p in PROBE_PATHS.items()))
+    results = await asyncio.gather(*(probe(c, p) for c, p in PROBE_PATHS.items()))
     print_table(list(results), sys.stdout.isatty())
     return 0 if all(r.ok for r in results) else 1
 

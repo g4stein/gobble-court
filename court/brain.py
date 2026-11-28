@@ -15,7 +15,8 @@
   case is recorded with ``schema_valid=False``.
 
 Environment: ``GOBBLE_OLLAMA_URL`` (base URL, default ``http://localhost:11434``)
-and ``GOBBLE_OLLAMA_MODEL`` (default ``gemma3:1b``).
+and ``GOBBLE_OLLAMA_MODEL`` (default ``gemma3:1b``). HTTP timeouts:
+``GOBBLE_OLLAMA_TIMEOUT_S`` and ``GOBBLE_OPENROUTER_TIMEOUT_S`` (default 25s each).
 """
 
 from __future__ import annotations
@@ -51,8 +52,15 @@ OPENROUTER_MODEL: Final[str] = "openrouter/free"
 OPENROUTER_PATH: Final[str] = "v1/chat/completions"
 DEFAULT_OLLAMA_URL: Final[str] = "http://localhost:11434"
 DEFAULT_OLLAMA_MODEL: Final[str] = "gemma3:1b"
-OLLAMA_TIMEOUT_S: Final[float] = 90.0
-OPENROUTER_TIMEOUT_S: Final[float] = 60.0
+OLLAMA_TIMEOUT_S: Final[float] = 25.0
+OPENROUTER_TIMEOUT_S: Final[float] = 25.0
+OLLAMA_KEEP_ALIVE: Final[str] = "15m"
+# Keeps CPU-only gemma3:1b loaded in RAM and stops runaway generations.
+OLLAMA_OPTIONS: Final[dict[str, Any]] = {"num_predict": 220, "num_ctx": 2048, "temperature": 0.2}
+# Prompt budget for num_ctx=2048: ~4 chars/token leaves room for num_predict.
+OLLAMA_PROMPT_MAX_CHARS: Final[int] = 5600
+OPENROUTER_MAX_TOKENS: Final[int] = 450
+EXCERPT_MAX_CHARS: Final[int] = 240
 TEXT_MAX_CHARS: Final[int] = 2000
 REBUTTAL_MAX_CHARS: Final[int] = 2000
 TEMPLATE_ENGINE: Final[str] = "template"
@@ -181,6 +189,63 @@ def ollama_model() -> str:
     return (os.environ.get("GOBBLE_OLLAMA_MODEL") or DEFAULT_OLLAMA_MODEL).strip()
 
 
+def _env_timeout(name: str, default: float) -> float:
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        log.warning("brain: ignoring invalid %s=%r", name, raw)
+        return default
+    return value if value > 0 else default
+
+
+def ollama_timeout_s() -> float:
+    return _env_timeout("GOBBLE_OLLAMA_TIMEOUT_S", OLLAMA_TIMEOUT_S)
+
+
+def openrouter_timeout_s() -> float:
+    return _env_timeout("GOBBLE_OPENROUTER_TIMEOUT_S", OPENROUTER_TIMEOUT_S)
+
+
+def truncate_clean(text: str, max_chars: int) -> str:
+    """Cut ``text`` to ``max_chars`` at a word boundary, ending with an ellipsis."""
+    text = text.strip()
+    if len(text) <= max_chars:
+        return text
+    cut = text[: max(1, max_chars - 1)]
+    space = cut.rfind(" ")
+    if space > max_chars // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "\u2026"
+
+
+def _cut_middle(text: str, keep: int) -> str:
+    """Drop the middle of ``text`` so the head (context) and tail (instructions) survive."""
+    marker = " [\u2026] "
+    if len(text) <= keep or keep <= len(marker) + 2:
+        return text[:keep]
+    budget = keep - len(marker)
+    head, tail = text[: budget * 2 // 3], text[len(text) - budget // 3 :]
+    if " " in head[len(head) // 2 :]:
+        head = head[: head.rfind(" ")]
+    if " " in tail[: len(tail) // 2]:
+        tail = tail[tail.find(" ") + 1 :]
+    return head.rstrip() + marker + tail.lstrip()
+
+
+def compact_messages(messages: list[dict[str, str]], max_chars: int = OLLAMA_PROMPT_MAX_CHARS) -> list[dict[str, str]]:
+    """Shrink the longest messages until the conversation fits ``max_chars``."""
+    out = [dict(m) for m in messages]
+    for _ in range(len(out) * 2):
+        total = sum(len(m.get("content") or "") for m in out)
+        if total <= max_chars:
+            break
+        longest = max(out, key=lambda m: len(m.get("content") or ""))
+        content = longest.get("content") or ""
+        longest["content"] = _cut_middle(content, max(200, len(content) - (total - max_chars)))
+    return out
+
+
 def _ollama_client(timeout_s: float) -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=timeout_s, transport=OLLAMA_TRANSPORT)
 
@@ -216,22 +281,22 @@ async def ollama_chat(
     messages: list[dict[str, str]],
     *,
     schema: dict[str, Any] | None = None,
-    temperature: float = 0.3,
-    timeout_s: float = OLLAMA_TIMEOUT_S,
+    timeout_s: float | None = None,
 ) -> LLMResult:
     model = ollama_model()
     body: dict[str, Any] = {
         "model": model,
-        "messages": messages,
+        "messages": compact_messages(messages),
         "stream": False,
-        "options": {"temperature": temperature},
+        "keep_alive": OLLAMA_KEEP_ALIVE,
+        "options": dict(OLLAMA_OPTIONS),
     }
     if schema is not None:
         body["format"] = schema
     started = time.perf_counter()
     status: int | None = None
     try:
-        async with _ollama_client(timeout_s) as client:
+        async with _ollama_client(timeout_s or ollama_timeout_s()) as client:
             resp = await client.post(f"{ollama_base_url()}/api/chat", json=body)
         status = resp.status_code
         if not resp.is_success:
@@ -261,7 +326,7 @@ async def openrouter_chat(
     payload: dict[str, Any] = {
         "model": OPENROUTER_MODEL,
         "messages": messages,
-        "max_tokens": max_tokens,
+        "max_tokens": min(max_tokens, OPENROUTER_MAX_TOKENS),
         "temperature": temperature,
     }
     if json_mode:
@@ -274,13 +339,21 @@ async def openrouter_chat(
         budget_bucket="openrouter",
         budget_limit=get_settings().budget_caps["openrouter_daily_max"],
         json=payload,
-        timeout_s=OPENROUTER_TIMEOUT_S,
+        timeout_s=openrouter_timeout_s(),
     )
     if not isinstance(data, dict):
         raise LLMUnavailable("openrouter returned a non-JSON body")
     if data.get("error"):
         raise LLMUnavailable(f"openrouter error: {str(data['error'])[:200]}")
-    content = data["choices"][0]["message"].get("content")
+    message = data["choices"][0]["message"]
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        # Some free reasoning models leave content empty and put the answer here.
+        for key in ("reasoning", "reasoning_content"):
+            alt = message.get(key)
+            if isinstance(alt, str) and alt.strip():
+                content = alt
+                break
     if not isinstance(content, str) or not content.strip():
         raise LLMUnavailable("openrouter returned an empty completion")
     return LLMResult(content.strip(), f"openrouter:{data.get('model') or OPENROUTER_MODEL}")
@@ -311,7 +384,7 @@ async def chat_chain(
                     messages, json_mode=schema is not None, max_tokens=max_tokens, temperature=temperature
                 )
             else:
-                result = await ollama_chat(messages, schema=schema, temperature=min(temperature, 0.4))
+                result = await ollama_chat(messages, schema=schema)
         except _LLM_ERRORS as exc:
             errors.append(f"{provider}: {type(exc).__name__}: {exc}"[:300])
             log.warning("brain: %s unavailable: %s", provider, exc)
@@ -379,18 +452,39 @@ async def generate_text(
     return LLMResult(clean_text(result.text), result.engine)
 
 
+_FENCED_BLOCK_RE = re.compile(r"```[a-zA-Z0-9_-]*\s*\n?(.*?)```", re.DOTALL)
+
+
 def parse_json_object(text: str) -> dict[str, Any]:
-    raw = _FENCE_RE.sub("", text.strip()).strip()
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        start, end = raw.find("{"), raw.rfind("}")
-        if start < 0 or end <= start:
-            raise ValueError("no JSON object found") from None
-        data = json.loads(raw[start : end + 1])
-    if not isinstance(data, dict):
+    """Extract the JSON object from a reply that may wrap it in code fences or prose.
+
+    Only extraction is lenient: the object is returned as-is so callers still
+    validate every field (including exhibit refs) strictly.
+    """
+    stripped = text.strip()
+    candidates = [m.group(1).strip() for m in _FENCED_BLOCK_RE.finditer(stripped)]
+    candidates.append(_FENCE_RE.sub("", stripped).strip())
+    decoder = json.JSONDecoder()
+    saw_non_object = False
+    for raw in candidates:
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+            for start in (i for i, ch in enumerate(raw) if ch == "{"):
+                try:
+                    data, _ = decoder.raw_decode(raw, start)
+                except ValueError:
+                    continue
+                if isinstance(data, dict):
+                    break
+        if isinstance(data, dict):
+            return data
+        if data is not None:
+            saw_non_object = True
+    if saw_non_object:
         raise ValueError("top-level JSON must be an object")
-    return data
+    raise ValueError("no JSON object found")
 
 
 # --------------------------------------------------------------------------- #
@@ -430,10 +524,10 @@ def dossier_text(case: CaseFile) -> str:
         f"days idle: {'-' if d.days_idle is None else d.days_idle}",
     ]
     if d.description:
-        lines.append(f"Description: {d.description[:300]}")
+        lines.append(f"Description: {truncate_clean(d.description, 300)}")
     lines += ["", "EXHIBITS (the only citable evidence):"]
     for ev in case.evidence:
-        excerpt = ev.excerpt.replace("\n", " ")[:280]
+        excerpt = truncate_clean(" ".join(ev.excerpt.split()), EXCERPT_MAX_CHARS)
         lines.append(f"- {ev.id} [{ev.source}] {ev.title}: {excerpt}" + (f" <{ev.url}>" if ev.url else ""))
     gate = case.gate
     lines += ["", f"SYSTEM-1 GATE: risk {case.risk_score:.2f}, route {case.route}"]
@@ -442,7 +536,7 @@ def dossier_text(case: CaseFile) -> str:
     lines += ["", "PRECEDENTS:"]
     if case.precedents:
         for p in case.precedents:
-            lines.append(f"- {p.case_id} ({p.verdict or 'n/a'}, score {p.score:.2f}): {p.summary[:200]}")
+            lines.append(f"- {p.case_id} ({p.verdict or 'n/a'}, score {p.score:.2f}): {truncate_clean(p.summary, 200)}")
     else:
         lines.append("- none on record")
     return "\n".join(lines)
@@ -630,7 +724,7 @@ async def tag_rubric(case: CaseFile) -> dict[str, Any]:
             {"role": "user", "content": dossier_text(case)},
         ]
         try:
-            result = await ollama_chat(messages, schema=rubric_schema(case.exhibit_ids), temperature=0.0)
+            result = await ollama_chat(messages, schema=rubric_schema(case.exhibit_ids))
             data = parse_json_object(result.text)
             tone = data.get("tone") if data.get("tone") in ("gentle", "stern", "scathing") else "stern"
             return {"tags": _sanitize_tags(data.get("tags"), known), "tone": tone, "engine": result.engine}
