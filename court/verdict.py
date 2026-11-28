@@ -37,6 +37,16 @@ class Charge(_Strict):
         return cleaned
 
 
+class EgressAttempt(_Strict):
+    """A single non-loopback ``connect()`` syscall observed under strace."""
+
+    ip: str = Field(min_length=1)
+    port: int | None = None
+    family: Literal["ipv4", "ipv6"] = "ipv4"
+    result: str = ""
+    count: int = Field(default=1, ge=1)
+
+
 class DetonationReport(_Strict):
     sprite_name: str = "gobble-stunt"
     command: str
@@ -46,6 +56,19 @@ class DetonationReport(_Strict):
     duration_ms: float = Field(ge=0)
     timed_out: bool = False
     network_isolated: bool = True
+
+    # Structured fields populated by court.detonate.detonate_repo.
+    case_id: str | None = None
+    repo_url: str | None = None
+    ecosystem: Literal["node", "python", "go", "rust", "static", "unknown"] = "unknown"
+    checkpoint_id: str | None = None
+    checkpoint_restored: bool = False
+    trace_mode: Literal["strace", "logs_only", "skipped"] = "skipped"
+    egress_attempts: list[EgressAttempt] = Field(default_factory=list)
+    unexpected_writes: list[str] = Field(default_factory=list)
+    lifecycle_scripts: list[str] = Field(default_factory=list)
+    todo_shame_count: int = Field(default=0, ge=0)
+    errors: list[str] = Field(default_factory=list)
 
 
 class System1Gate(_Strict):
