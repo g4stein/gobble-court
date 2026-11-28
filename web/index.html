@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Gobble Court Gazette · Federal Turkey Tribunal</title>
+  <meta name="description" content="Gobble Court ft. The Stunt Turkey: a $0 forensic tribunal for GitHub repositories.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,700;0,900;1,700&display=swap">
+  <link rel="stylesheet" href="/web/styles.css">
+  <script src="/web/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#chamber-col">Skip to the Trial Chamber</a>
+
+  <!-- ================================================================== -->
+  <!-- Masthead                                                            -->
+  <!-- ================================================================== -->
+  <header class="masthead" role="banner">
+    <div class="masthead-ears mono">
+      <span id="issue-date">Issue of the Day</span>
+      <span>Late City Edition · Price <strong>$0.00</strong></span>
+      <span id="docket-number">Docket No. —</span>
+    </div>
+    <div class="rule-double"></div>
+    <h1 class="masthead-title">THE GOBBLE COURT GAZETTE</h1>
+    <p class="masthead-subtitle">Federal Turkey Tribunal · Dual-Sprite Forensics Division (gobble-clerk + gobble-stunt)</p>
+    <div class="rule-double"></div>
+
+    <!-- Live status strip: GET /health + GET /api/hud -->
+    <section class="status-strip mono" aria-label="Live court status" aria-live="polite">
+      <div class="status-item">
+        <span class="status-label">Ollama</span>
+        <span class="status-value" id="st-ollama"><span class="dot dot-unknown" aria-hidden="true"></span>checking…</span>
+      </div>
+      <div class="status-item">
+        <span class="status-label">Total Cost</span>
+        <span class="status-value status-cost" id="st-cost">$0.00</span>
+      </div>
+      <div class="status-item status-budgets">
+        <span class="status-label">Daily Budgets (UTC)</span>
+        <div class="status-meters" id="st-budgets"></div>
+      </div>
+      <div class="status-item">
+        <span class="status-label">Evidence Coverage</span>
+        <span class="status-value" id="st-coverage">—</span>
+      </div>
+      <div class="status-item">
+        <span class="status-label">Schema-Valid</span>
+        <span class="status-value" id="st-schema">—</span>
+      </div>
+      <div class="status-item">
+        <span class="status-label">Queue</span>
+        <span class="status-value" id="st-queue">—</span>
+      </div>
+    </section>
+  </header>
+
+  <!-- ================================================================== -->
+  <!-- Docket intake                                                       -->
+  <!-- ================================================================== -->
+  <section class="intake" aria-labelledby="intake-heading">
+    <h2 id="intake-heading" class="section-kicker">File a New Docket</h2>
+    <div class="intake-tabs" role="tablist" aria-label="Intake mode">
+      <button type="button" class="tab" role="tab" id="tab-repo" aria-selected="true" aria-controls="intake-form" data-mode="repo">Single Repository</button>
+      <button type="button" class="tab" role="tab" id="tab-user" aria-selected="false" aria-controls="intake-form" data-mode="user">Scan a GitHub User</button>
+    </div>
+
+    <form id="intake-form" class="intake-form" novalidate>
+      <div class="intake-fields" data-mode-panel="repo">
+        <label for="in-repo" class="field-label">GitHub Repo URL</label>
+        <input id="in-repo" name="repo_url" type="text" class="mono" inputmode="url" autocomplete="off" spellcheck="false"
+               maxlength="300" placeholder="https://github.com/owner/repo  ·  or  owner/repo">
+      </div>
+      <div class="intake-fields" data-mode-panel="user" hidden>
+        <label for="in-user" class="field-label">GitHub Username</label>
+        <input id="in-user" name="github_username" type="text" class="mono" autocomplete="off" spellcheck="false"
+               maxlength="39" placeholder="octocat">
+        <label for="in-limit" class="field-label field-label-inline">Repos (max 10)</label>
+        <input id="in-limit" name="limit" type="number" class="mono input-narrow" min="1" max="10" value="5">
+      </div>
+
+      <label class="check">
+        <input id="in-skip" type="checkbox" name="skip_dynamic">
+        <span><strong>skip_dynamic</strong> — fast static-only mode (no Stunt Turkey detonation)</span>
+      </label>
+
+      <div class="intake-actions">
+        <button type="submit" class="btn btn-ink" id="btn-file">File Docket</button>
+        <button type="button" class="btn" id="btn-poll" title="POST /api/docket/poll">Poll Local Queue</button>
+        <span class="samples">
+          <span class="samples-label">Quick-fill:</span>
+          <button type="button" class="btn btn-small" data-sample="https://github.com/fastapi/fastapi">fastapi/fastapi <em>(active)</em></button>
+          <button type="button" class="btn btn-small" data-sample="https://github.com/request/request">request/request <em>(archived)</em></button>
+        </span>
+      </div>
+    </form>
+  </section>
+
+  <!-- Inline ink banners (errors / notices). Never alert(). -->
+  <div id="banners" class="banners" aria-live="assertive"></div>
+
+  <!-- ================================================================== -->
+  <!-- Three-column broadsheet                                              -->
+  <!-- ================================================================== -->
+  <main class="broadsheet">
+
+    <!-- Left: The Docket -->
+    <aside class="col col-docket" id="docket-col" aria-labelledby="docket-heading">
+      <h2 id="docket-heading" class="col-heading">The Docket</h2>
+      <p class="col-dek mono" id="docket-count">Awaiting the clerk…</p>
+      <ol class="docket-list" id="docket-list"></ol>
+    </aside>
+
+    <!-- Center: Trial Chamber -->
+    <section class="col col-chamber" id="chamber-col" aria-labelledby="chamber-heading" tabindex="-1">
+      <h2 id="chamber-heading" class="col-heading">Trial Chamber &amp; Courtroom Record</h2>
+
+      <!-- Front-page empty state -->
+      <div class="empty-state" id="empty-state">
+        <p class="empty-kicker mono">Extra! Extra!</p>
+        <h3 class="empty-headline">Court is in Session — Enter a GitHub Repo Above</h3>
+        <p class="empty-body">
+          File a repository and the Stunt Turkey will detonate it inside a checkpointed sprite,
+          the System-1 gate will weigh the risk, and the bench will hand down a <span class="ink-roast">ROAST</span>
+          or a <span class="ink-pardon">PARDON</span>. Every exhibit is cited. Every decree costs $0.00.
+        </p>
+        <p class="empty-hint mono" id="empty-hint">Try a quick-fill sample, or select a case from the docket.</p>
+      </div>
+
+      <article class="case-view" id="case-view" hidden>
+
+        <!-- Defendant & mugshot header -->
+        <header class="defendant">
+          <figure class="mugshot-frame">
+            <img id="mugshot" alt="Woodcut mugshot of the defendant turkey" width="200" height="200">
+            <figcaption class="mono" id="mugshot-caption">—</figcaption>
+          </figure>
+          <div class="defendant-body">
+            <p class="kicker mono" id="def-case-id">Case —</p>
+            <h3 class="defendant-name"><a id="def-link" href="#" target="_blank" rel="noopener noreferrer">—</a></h3>
+            <p class="defendant-desc" id="def-desc"></p>
+            <dl class="meta-grid mono" id="def-meta"></dl>
+          </div>
+          <div class="verdict-box">
+            <div class="stamp stamp-pending" id="verdict-stamp">IN SESSION</div>
+            <p class="confidence mono" id="verdict-confidence">—</p>
+            <p class="confidence-note">Model-reported confidence — <em>not</em> a calibrated probability.</p>
+          </div>
+        </header>
+
+        <div class="rule-double"></div>
+
+        <!-- Stunt Turkey Detonation Chamber -->
+        <section class="panel" aria-labelledby="chamber-panel-heading">
+          <h3 id="chamber-panel-heading" class="panel-heading">The Stunt Turkey Detonation Chamber</h3>
+          <ol class="stepper mono" id="stepper" aria-label="Trial progress"></ol>
+          <div class="chamber-grid">
+            <div class="log-wrap">
+              <div class="log-head mono">
+                <span>Live wire · SSE</span>
+                <span id="stream-status" class="stream-status">idle</span>
+              </div>
+              <ol class="log mono" id="event-log" aria-live="polite"></ol>
+            </div>
+            <div class="forensics" id="forensics"></div>
+          </div>
+        </section>
+
+        <!-- System-1 analog risk gauge -->
+        <section class="panel" aria-labelledby="gauge-heading">
+          <h3 id="gauge-heading" class="panel-heading">System-1 Risk Gauge</h3>
+          <div class="gauge-grid">
+            <div class="gauge-wrap">
+              <svg id="gauge" class="gauge" viewBox="-30 -4 300 152" role="img" aria-labelledby="gauge-title">
+                <title id="gauge-title">System-1 risk score</title>
+              </svg>
+              <div class="gauge-readout">
+                <span class="gauge-score mono" id="gauge-score">—</span>
+                <span class="route-badge route-none" id="gauge-route">NO READING</span>
+              </div>
+              <p class="gauge-engine mono" id="gauge-engine"></p>
+            </div>
+            <div class="signals">
+              <table class="ledger signal-table" aria-label="System-1 signal breakdown">
+                <thead><tr><th scope="col">Signal</th><th scope="col">Value</th><th scope="col">Weight</th><th scope="col">Contrib.</th></tr></thead>
+                <tbody id="signal-rows"></tbody>
+              </table>
+              <ul class="reasons mono" id="gauge-reasons"></ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- Briefs -->
+        <section class="panel" aria-labelledby="briefs-heading">
+          <h3 id="briefs-heading" class="panel-heading">Courtroom Briefs</h3>
+          <div class="briefs">
+            <div class="brief brief-prosecution">
+              <h4 class="brief-heading">For the Prosecution</h4>
+              <div class="brief-text" id="brief-prosecution"></div>
+            </div>
+            <div class="brief brief-defense">
+              <h4 class="brief-heading">For the Defense</h4>
+              <div class="brief-text" id="brief-defense"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Charges -->
+        <section class="panel" aria-labelledby="charges-heading">
+          <h3 id="charges-heading" class="panel-heading">The Charges</h3>
+          <ol class="charges" id="charges"></ol>
+        </section>
+
+        <!-- Exhibits ledger -->
+        <section class="panel" aria-labelledby="exhibits-heading">
+          <h3 id="exhibits-heading" class="panel-heading">Exhibits Ledger</h3>
+          <div class="table-scroll">
+            <table class="ledger exhibits-table">
+              <thead><tr><th scope="col">No.</th><th scope="col">Source</th><th scope="col">Exhibit</th><th scope="col">Excerpt</th></tr></thead>
+              <tbody id="exhibit-rows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Precedents -->
+        <section class="panel" aria-labelledby="precedents-heading">
+          <h3 id="precedents-heading" class="panel-heading">Precedents Cited <span class="panel-sub mono">Pinecone · SQLite fallback</span></h3>
+          <ol class="precedents" id="precedents"></ol>
+        </section>
+
+        <!-- Weird Uncle -->
+        <section class="panel panel-uncle" aria-labelledby="uncle-heading">
+          <h3 id="uncle-heading" class="panel-heading">The Weird Uncle's Verdict</h3>
+          <blockquote class="pull-quote" id="uncle-quote"></blockquote>
+        </section>
+      </article>
+    </section>
+
+    <!-- Right: Appeals, Decrees, HUD -->
+    <aside class="col col-appeals" aria-label="Appeals, decrees and telemetry">
+
+      <section class="box" aria-labelledby="decrees-heading">
+        <h2 id="decrees-heading" class="col-heading">Official Decrees &amp; Archive</h2>
+        <div class="versions" id="versions" role="group" aria-label="Version history"></div>
+        <div class="decree-links" id="decree-links">
+          <p class="muted">Select a case to see its decree.</p>
+        </div>
+        <div class="version-notes" id="version-notes"></div>
+      </section>
+
+      <section class="box" aria-labelledby="appeal-heading">
+        <h2 id="appeal-heading" class="col-heading">File an Appeal</h2>
+        <p class="box-dek">The Stunt Checkpoint is restored and the bench re-deliberates with your rebuttal on the record.</p>
+        <form id="appeal-form" novalidate>
+          <label for="appeal-text" class="field-label">Rebuttal for the record</label>
+          <textarea id="appeal-text" rows="6" maxlength="2000" placeholder="Your Honor, the TODOs were aspirational…"></textarea>
+          <div class="appeal-foot">
+            <span class="mono counter" id="appeal-counter">0 / 2,000</span>
+            <button type="submit" class="btn btn-ink" id="btn-appeal" disabled>Restore Stunt Checkpoint &amp; Appeal</button>
+          </div>
+          <p class="mono form-note" id="appeal-note">Select a decided case to appeal.</p>
+        </form>
+      </section>
+
+      <section class="box" aria-labelledby="hud-heading">
+        <h2 id="hud-heading" class="col-heading">Live $0 Connector HUD</h2>
+        <div class="table-scroll">
+          <table class="ledger hud-table mono">
+            <thead><tr><th scope="col">Connector</th><th scope="col">Calls</th><th scope="col">Avg ms</th><th scope="col">OK %</th><th scope="col">Budget left</th></tr></thead>
+            <tbody id="hud-rows"></tbody>
+          </table>
+        </div>
+        <p class="mono hud-foot" id="hud-foot"></p>
+      </section>
+
+      <details class="box admin" id="admin">
+        <summary class="admin-summary">Admin: Archive Repo on GitHub</summary>
+        <p class="box-dek">Marks the defendant repository as <strong>archived</strong> on GitHub (never deletes). Requires the server's <code>GOBBLE_ADMIN_TOKEN</code>.</p>
+        <form id="admin-form" novalidate autocomplete="off">
+          <label for="admin-token" class="field-label">X-Gobble-Admin token</label>
+          <input id="admin-token" type="password" class="mono" autocomplete="off" spellcheck="false">
+          <p class="mono form-note">Kept in this tab's sessionStorage only.</p>
+          <label class="check">
+            <input id="admin-confirm" type="checkbox">
+            <span>I confirm: archive <strong id="admin-repo">the selected repository</strong> on GitHub.</span>
+          </label>
+          <button type="submit" class="btn btn-roast" id="btn-admin" disabled>Archive on GitHub</button>
+          <p class="mono form-note" id="admin-note"></p>
+        </form>
+      </details>
+    </aside>
+  </main>
+
+  <footer class="colophon">
+    <div class="rule-double"></div>
+    <p class="mono">Printed on gobble-clerk · Detonations by gobble-stunt · All verdicts generated by AI models and cite their exhibits · Total cost $0.00</p>
+  </footer>
+</body>
+</html>
