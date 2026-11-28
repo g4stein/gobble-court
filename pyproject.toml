@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gobble-court"
+version = "0.1.0"
+description = "Gobble Court ft. The Stunt Turkey - Fly.io Hacksgiving 2026"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "httpx",
+    "pydantic>=2.7",
+    "reportlab",
+    "jinja2",
+    "python-multipart",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["court"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

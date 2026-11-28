@@ -1,0 +1,31 @@
+{
+  "stunt_sprite_name": "gobble-stunt",
+  "pinecone_index_name": "gobble-court",
+  "connectors": {
+    "github": {
+      "provider": "github",
+      "connection_id": "REPLACE_WITH_GITHUB_CONNECTION_ID",
+      "gateway_base_url": null
+    },
+    "apify": {
+      "provider": "apify",
+      "connection_id": "REPLACE_WITH_APIFY_CONNECTION_ID",
+      "gateway_base_url": null
+    },
+    "pinecone": {
+      "provider": "pinecone",
+      "connection_id": "REPLACE_WITH_PINECONE_CONNECTION_ID",
+      "gateway_base_url": null
+    },
+    "openrouter": {
+      "provider": "openrouter",
+      "connection_id": "REPLACE_WITH_OPENROUTER_CONNECTION_ID",
+      "gateway_base_url": null
+    },
+    "sprites_api": {
+      "provider": "custom_api",
+      "connection_id": "REPLACE_WITH_SPRITES_API_CONNECTION_ID",
+      "gateway_base_url": null
+    }
+  }
+}
