@@ -806,6 +806,19 @@ def _clip(value: Any, limit: int) -> Any:
     return value[:limit] if isinstance(value, str) else value
 
 
+_EXHIBIT_PREFIX = re.compile(r"^\(?\s*(?:exhibit\s+)?([A-Za-z0-9]+)\s*\)?$", re.IGNORECASE)
+_VERDICT_ALIASES = {"ROASTED": "ROAST", "PARDONED": "PARDON"}
+
+
+def _norm_exhibit_ref(ref: Any) -> Any:
+    """``"Exhibit G1"`` / ``"(Exhibit G1)"`` -> ``"G1"``. Formatting only: grounding is still
+    enforced later against the real collected exhibits, so unknown IDs stay rejected."""
+    if not isinstance(ref, str):
+        return ref
+    m = _EXHIBIT_PREFIX.match(ref.strip())
+    return m.group(1).upper() if m else ref.strip()
+
+
 class JudgeCharge(BaseModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
@@ -822,6 +835,11 @@ class JudgeCharge(BaseModel):
         if isinstance(data, dict) and not data.get("description") and isinstance(data.get("summary"), str):
             data = {**data, "description": data["summary"]}
         return data
+
+    @field_validator("exhibit_refs", mode="before")
+    @classmethod
+    def _norm_refs(cls, v: Any) -> Any:
+        return [_norm_exhibit_ref(r) for r in v] if isinstance(v, list) else v
 
     @field_validator("id", mode="before")
     @classmethod
@@ -852,10 +870,21 @@ class JudgeOutput(BaseModel):
     charges: list[JudgeCharge] = Field(default_factory=list, max_length=6)
     ruling: str = ""
 
+    @model_validator(mode="before")
+    @classmethod
+    def _confidence_alias(cls, data: Any) -> Any:
+        # Free models often emit ``confidence`` instead of ``model_reported_confidence``.
+        if isinstance(data, dict) and "model_reported_confidence" not in data and "confidence" in data:
+            data = {**data, "model_reported_confidence": data["confidence"]}
+        return data
+
     @field_validator("verdict", mode="before")
     @classmethod
     def _norm_verdict(cls, v: Any) -> Any:
-        return str(v).strip().upper() if isinstance(v, str) else v
+        if not isinstance(v, str):
+            return v
+        v = v.strip().upper()
+        return _VERDICT_ALIASES.get(v, v)
 
     @field_validator("ruling", mode="before")
     @classmethod
