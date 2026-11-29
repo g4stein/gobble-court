@@ -4,7 +4,7 @@
 
 **Live:** https://gobble-clerk-b62cg.sprites.app · *Fly.io Hacksgiving 2026*
 
-| 💵 **$0.00** runtime cost | 🛰️ **2-Sprite** architecture | ✅ **123** passing pytest tests | 📰 **Zero-build** 1974 Broadsheet UI |
+| 💵 **$0.00** runtime cost | 🛰️ **2-Sprite** architecture | ✅ **137** passing pytest tests | 📰 **Zero-build** 1974 Broadsheet UI |
 |:---:|:---:|:---:|:---:|
 | Local LLM + `:free` models + hard daily caps | Clerk holds connectors; Stunt holds nothing | `pytest -q` | Plain HTML/CSS/JS, no bundler |
 
@@ -17,14 +17,14 @@
                           │   HTTPS + SSE  /api/cases/{id}/stream
                           ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ SPRITE: gobble-clerk                         FastAPI · court.main · :8080│
+│ SPRITE: gobble-clerk                        FastAPI · court.main · :8080 │
 │                                                                          │
 │  Sprite Services (persistent)                                            │
 │   ├─ ollama        gemma3:1b  @ localhost:11434   (rubric tags, embeds)  │
 │   └─ gobble-court  uvicorn court.main:app                                │
 │                                                                          │
 │  CourtWorker  single-lane FIFO · per-case event log · SSE pub/sub        │
-│  System-1     deterministic noisy-OR gate ─► AUTO_CLEAR│ESCALATE│HARD_STOP│
+│  System-1     deterministic noisy-OR gate─► AUTO_CLEAR│ESCALATE│HARD_STOP│
 │  System-2     prosecution · defense · judge · Weird Uncle (Pydantic-     │
 │               validated, exhibit-ID grounded)                            │
 │  data/hud.db  SQLite telemetry HUD + atomic $0 budget counters           │
@@ -128,7 +128,7 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 
 # Tests (no network, uses the secret-free local-dev fallback config)
-pytest -q                                   # → 123 passed
+pytest -q                                   # → 137 passed
 
 # Run locally
 export GOBBLE_LOCAL_DEV=1                   # or: cp connectors.json.example connectors.json
@@ -156,5 +156,5 @@ court/   main (FastAPI) · worker (FIFO + SSE) · trial (orchestration) · deton
          certificates (SVG + PDF) · archive · telemetry · gateway · config
 web/     index.html · app.js · styles.css        (zero-build UI)
 scripts/ probe_connectors.py
-tests/   123 tests: strace parser, gateway token, modules, engine, web
+tests/   137 tests: strace parser, gateway token, modules, engine, web
 ```

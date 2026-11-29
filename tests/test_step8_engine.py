@@ -477,6 +477,33 @@ def test_judge_retries_once_on_fake_exhibit_then_validates(monkeypatch, ollama):
     assert ruling.charges[0].exhibit_refs == ["G1"]
 
 
+def _drifted_judge_json(ref: str) -> str:
+    data = json.loads(_judge_json("ROASTED", [ref]))
+    data["confidence"] = data.pop("model_reported_confidence")
+    data["ruling"] = "The court finds Exhibit G1 persuasive."
+    return json.dumps(data)
+
+
+def test_judge_normalizes_free_model_formatting_drift(monkeypatch, ollama):
+    fake = FakeOpenRouter(judge_replies=[_drifted_judge_json("Exhibit G1")])
+    monkeypatch.setattr(brain, "gateway_call", fake)
+    ruling = run(brain.judge(make_case(), "p", "d", {"tags": []}))
+    assert ruling.schema_valid is True
+    assert ruling.attempts == 1
+    assert ruling.verdict == "ROAST"
+    assert ruling.confidence == 0.81
+    assert ruling.charges[0].exhibit_refs == ["G1"]
+
+
+def test_judge_normalizer_still_rejects_fabricated_exhibit(monkeypatch, ollama):
+    fake = FakeOpenRouter(judge_replies=[_drifted_judge_json("(Exhibit W99)"), _drifted_judge_json("(Exhibit W99)")])
+    monkeypatch.setattr(brain, "gateway_call", fake)
+    ruling = run(brain.judge(make_case(), "p", "d", {"tags": []}))
+    assert ruling.schema_valid is False
+    assert ruling.engine == "template"
+    assert all("W99" in e for e in ruling.errors)
+
+
 def test_judge_invalid_twice_uses_template_and_marks_schema_invalid(monkeypatch, ollama):
     fake = FakeOpenRouter(judge_replies=["not json at all", _judge_json("ROAST", ["D99"])])
     monkeypatch.setattr(brain, "gateway_call", fake)
